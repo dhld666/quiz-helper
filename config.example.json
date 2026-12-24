@@ -1,0 +1,42 @@
+{
+  "provider": "openai",
+  "openai_base_url": "https://api.openai.com/v1",
+  "openai_api_key": "",
+  "openai_model": "gpt-4o",
+  "openai_fallback_models": [
+    "gpt-4o-mini"
+  ],
+  "reasoning_effort": "high",
+  "verify_reasoning_effort": "high",
+  "gemini_api_key": "",
+  "model": "gemini-2.5-flash",
+  "fallback_models": [
+    "gemini-2.5-flash-lite"
+  ],
+  "base_url": "https://generativelanguage.googleapis.com",
+  "proxy": "",
+  "thinking_budget": null,
+  "hotkey_capture": "alt+q",
+  "hotkey_verify": "alt+e",
+  "hotkey_toggle_last": "alt+w",
+  "hotkey_quit": "alt+shift+q",
+  "max_image_width": 0,
+  "jpeg_quality": 94,
+  "display": {
+    "position": "tray-left",
+    "offset_x": 10,
+    "offset_y": 0,
+    "auto_hide_seconds": 7.0,
+    "font_family": "Segoe UI",
+    "font_size": 12,
+    "font_bold": true,
+    "text_color": "#1F1F1F",
+    "outline_color": "",
+    "transparent_background": true,
+    "bg_color": "#1E1E1E",
+    "opacity": 0.92,
+    "show_loading_indicator": true,
+    "loading_text": "·",
+    "verify_loading_text": "··"
+  }
+}
