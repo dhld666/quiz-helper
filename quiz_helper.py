@@ -179,6 +179,7 @@ DEFAULT_CONFIG: dict = {
     "openai_api_key": "",
     "openai_model": "gpt-4o",
     "openai_fallback_models": ["gpt-4o-mini"],
+    "enable_web_search": True,
     "reasoning_effort": "high",
     "verify_reasoning_effort": "high",
     "gemini_api_key": "",
@@ -242,28 +243,29 @@ def save_config(cfg: dict) -> None:
 # ---------------------------------------------------------------------------
 # 4. 高清原画质截图与 GPT-6.3 / Gemini-4 双引擎严谨推理
 # ---------------------------------------------------------------------------
-SYSTEM_PROMPT = """你是一位治学极其严谨的大学全科竞赛与考试解题专家。请仔细审阅屏幕截图中的客观题并给出满分答案。
+SYSTEM_PROMPT = """你是一位治学极其严谨的大学全科竞赛与考试解题专家，同时具备实时联网搜索（web_search）能力。请仔细审阅屏幕截图中的客观题并给出满分答案。
 
 【核心审题与推理准则（必须在内部思考中完整执行）】
-1. 精准审题与符号辨识：
+1. 智能联网检索原题与权威资料（关键！）：
+   - 当截图中的题目属于**听力题（页面无听力原文，如剑雅 IELTS、四六级、托福听力等）**、**未完整截入阅读原文的阅读题**、**真题/网课题库原题**，或涉及**具体法规条文、史实时政、专业细节**时：**必须立即调用联网搜索（web_search）检索题干特征词/标题以获取听力原文或官方标准答案**，严禁因缺少音频就直接放弃输出 `?`！
+   - 当题目条件已完全自洽（如数学公式计算、概率推导、代码逻辑题），可直接严谨推导并反向验算；若有丝毫拿不准，同样可调用联网搜索核实。
+2. 精准审题与符号辨识：
    - 仔细辨认数学/代码细节：上下标（如 x² 与 x³、a₁ 与 aᵢ）、上划线/补集（Ā）、导数撇号（f'(x)）、负号（-）、不等号方向（<, ≤, >, ≥）、矩阵转置/逆（Aᵀ, A⁻¹）、逻辑符号及代码标点。
    - 特别警惕否定词陷阱：看清题干问的是“正确的”还是“错误的 / 不正确的 / 不属于 / 不可能的”。
-   - 绝对不要被截图中已勾选、已高亮或鼠标悬停的选项误导！页面上已选中的状态可能是错的，你必须完全独立重新推导。
-2. 准确识别题型：
+   - 绝对不要被截图中已勾选、已高亮或鼠标悬停的选项误导！页面上已选中的状态可能是错的，你必须完全独立重新推导或查证。
+3. 准确识别题型：
    - 单选题（标注“单选”或选项前为圆形单选框 ○）：选出唯一最准确的一项。
    - 多选题（标注“多选/多项/不定项”或选项前为方形复选框 □）：必须对 A、B、C、D（及 E/F）每一项逐一独立证明真伪，严防漏选或多选，按字母升序输出（如 ACD）。
    - 判断题（对/错、True/False、正确/错误、√/×）：若选项带 A/B 字母则输出 A(√) 或 B(×)，若无字母仅输出 √ 或 ×。
-3. 计算与复核：
-   - 凡涉及数学、概率统计、线性代数、数据结构、物理或代码执行题，必须一步步严谨推导并代入数值，得出结论后反向验算一遍，严禁凭直觉跳步猜测。
 4. 多题同屏规则：
-   - 若页面主答题区只有 1 道当前焦点题目（忽略侧边题号导航栏），只输出该题答案。
-   - 若页面纵向平铺了多道题目，仅作答**题干和全部选项均完整显示在屏幕内**的题目（跳过上下边缘被截断、看不全选项的半道题），按页面题号顺序输出（最多 8 道），以空格分隔，例如：3B 4ACD 5A
+   - 若页面主答题区只有 1 道当前焦点题目（忽略侧边/底部题号导航栏），只输出该题答案。
+   - 若页面纵向平铺了多道题目，仅作答**题干和全部选项均完整显示在屏幕内**的题目（严格跳过底部边缘被截断、看不全选项的半道题，例如只露出了题干没露出选项的题不要输出），按页面真实题号顺序输出（最多 8 道），以空格分隔，例如：11A 12B 13A
 
 【最终输出格式铁律（非思考部分）】
-- 严禁输出任何解释过程、多余标点或 Markdown！
+- 严禁输出任何解释过程、引用链接、多余标点或 Markdown！
 - 单题仅输出答案本身，例如：B 或 ACD 或 √
-- 多题仅输出“题号+答案”，例如：1B 2ACD 3D
-- 若屏幕中无任何可作答题目，仅输出：?"""
+- 多题仅输出“题号+答案”，例如：11A 12B 13A
+- 仅当屏幕中完全没有任何题目（或全网检索后仍完全无法作答）时，才输出：?"""
 
 
 def capture_primary_screen_b64(max_width: int = 0, jpeg_quality: int = 94) -> str:
@@ -313,14 +315,98 @@ def clean_answer_text(raw: str) -> str:
     return text or "?"
 
 
+def _call_openai_responses_search(
+    image_b64: str,
+    model: str,
+    effort: str | None,
+    cfg: dict,
+    timeout_sec: int = 55,
+) -> tuple[int, str]:
+    """通过 OpenAI /v1/responses 接口启用内置 web_search 联网搜题与深度推理。"""
+    api_key = (cfg.get("openai_api_key") or os.environ.get("OPENAI_API_KEY") or "").strip()
+    base_url = (cfg.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
+    url = f"{base_url}/responses"
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    payload: dict = {
+        "model": model,
+        "instructions": SYSTEM_PROMPT,
+        "tools": [{"type": "web_search"}],
+        "input": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_text",
+                        "text": "请审题（若为听力题/原题题库请联网搜索原文与标准答案）并仅按格式输出最终答案：",
+                    },
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:image/jpeg;base64,{image_b64}",
+                        "detail": "high",
+                    },
+                ],
+            }
+        ],
+    }
+    if effort:
+        payload["reasoning"] = {"effort": effort}
+
+    session = requests.Session()
+    if is_local_url(url):
+        session.trust_env = False
+    proxies = resolve_proxies(cfg, url)
+
+    resp = session.post(url, headers=headers, json=payload, proxies=proxies, timeout=timeout_sec)
+    if resp.status_code != 200:
+        logger.warning("Responses+Search [%s] HTTP %s: %s", model, resp.status_code, resp.text[:220])
+        return resp.status_code, ""
+
+    data = resp.json()
+    text_chunks: list[str] = []
+    searched = False
+    for item in data.get("output") or []:
+        itype = item.get("type")
+        if itype == "web_search_call":
+            searched = True
+        elif itype == "message":
+            for part in item.get("content") or []:
+                if isinstance(part, dict) and part.get("type") in ("output_text", "text") and part.get("text"):
+                    text_chunks.append(part["text"])
+
+    if not text_chunks and data.get("output_text"):
+        text_chunks.append(str(data["output_text"]))
+
+    ans = clean_answer_text("".join(text_chunks))
+    logger.info(
+        "GPT+Search [%s | effort=%s | web_search=%s] -> %s",
+        model,
+        effort,
+        searched,
+        ans,
+    )
+    return 200, ans
+
+
 def _call_openai_model(
     image_b64: str,
     model: str,
     effort: str | None,
     cfg: dict,
-    timeout_sec: int = 45,
+    timeout_sec: int = 50,
 ) -> tuple[int, str]:
-    """调用 OpenAI 兼容视觉推理接口。"""
+    """调用 OpenAI 兼容视觉推理接口（若开启 enable_web_search 优先走 /responses 联网搜索，不支持则自动回退 /chat/completions）。"""
+    if cfg.get("enable_web_search", True):
+        try:
+            code, ans = _call_openai_responses_search(image_b64, model, effort, cfg, timeout_sec=timeout_sec)
+            if code == 200 and ans:
+                return 200, ans
+        except requests.exceptions.RequestException as exc:
+            logger.warning("Responses 联网接口异常，回退 chat/completions: %s", exc)
+
     api_key = (cfg.get("openai_api_key") or os.environ.get("OPENAI_API_KEY") or "").strip()
     base_url = (cfg.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
     url = f"{base_url}/chat/completions"
